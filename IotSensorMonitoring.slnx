@@ -8,4 +8,7 @@
     <Project Path="src/SensorSimulator/SensorSimulator.csproj" />
     <Project Path="src/DashboardWeb/DashboardWeb.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/IotSensorMonitoring.Tests/IotSensorMonitoring.Tests.csproj" />
+  </Folder>
 </Solution>
