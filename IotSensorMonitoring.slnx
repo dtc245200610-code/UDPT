@@ -3,5 +3,6 @@
     <Project Path="src/BuildingBlocks/BuildingBlocks.csproj" />
     <Project Path="src/SensorData/SensorData.csproj" />
     <Project Path="src/SensorApi/SensorApi.csproj" />
+    <Project Path="src/MonitorWorker/MonitorWorker.csproj" />
   </Folder>
 </Solution>
