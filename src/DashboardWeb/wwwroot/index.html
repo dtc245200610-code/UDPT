@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Giám sát Cảm biến IoT — Realtime Dashboard</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div>
+        <h1>Hệ thống Giám sát Cảm biến IoT</h1>
+        <p class="subtitle">ASP.NET Core Minimal API (.NET 10) • RabbitMQ • PostgreSQL • SignalR Realtime</p>
+      </div>
+      <div class="topbar-actions">
+        <span id="signalrStatus" class="status-pill status-connecting">Đang kết nối SignalR...</span>
+        <button id="refreshAllBtn" class="btn btn-secondary" type="button">Làm mới</button>
+      </div>
+    </header>
+
+    <div id="toastBanner" class="toast-banner hidden" role="alert"></div>
+
+    <section class="kpi-grid">
+      <article class="kpi-card">
+        <span class="kpi-label">Tổng cảm biến</span>
+        <strong id="kpiTotalSensors" class="kpi-value">0</strong>
+      </article>
+      <article class="kpi-card kpi-alert">
+        <span class="kpi-label">Đang vượt ngưỡng</span>
+        <strong id="kpiActiveAlerts" class="kpi-value">0</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Cảnh báo gần đây</span>
+        <strong id="kpiRecentAlerts" class="kpi-value">0</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Cập nhật gần nhất</span>
+        <strong id="kpiLastUpdated" class="kpi-value kpi-time">--:--:--</strong>
+      </article>
+    </section>
+
+    <main class="main-grid">
+      <section class="panel panel-wide">
+        <div class="panel-header">
+          <h2>Trạng thái Cảm biến Gần Thời Gian Thực</h2>
+          <span class="hint">Tự động cập nhật qua SignalR (ReadingUpdated)</span>
+        </div>
+        <div id="sensorsGrid" class="sensors-grid">
+          <p class="empty-state">Đang tải danh sách cảm biến...</p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Cảnh báo Realtime</h2>
+          <span class="hint">Sự kiện AlertTriggered</span>
+        </div>
+        <div id="alertsFeed" class="alerts-feed">
+          <p class="empty-state">Chưa có cảnh báo vượt ngưỡng.</p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Đăng ký &amp; Gửi dữ liệu Test</h2>
+          <span class="hint">REST → Sensor API → RabbitMQ</span>
+        </div>
+
+        <form id="createSensorForm" class="stack-form">
+          <h3>Đăng ký cảm biến mới (POST /sensors)</h3>
+          <div class="form-row">
+            <label>
+              Mã cảm biến (ID)
+              <input type="text" id="newSensorId" placeholder="vd: temp-02 (để trống tự tạo)" />
+            </label>
+            <label>
+              Tên cảm biến *
+              <input type="text" id="newSensorName" placeholder="vd: Nhiệt độ Kho lạnh" required />
+            </label>
+          </div>
+          <div class="form-row">
+            <label>
+              Loại
+              <input type="text" id="newSensorType" value="Temperature" />
+            </label>
+            <label>
+              Đơn vị
+              <input type="text" id="newSensorUnit" value="°C" />
+            </label>
+            <label>
+              Ngưỡng cảnh báo *
+              <input type="number" step="any" id="newSensorThreshold" value="35" required />
+            </label>
+          </div>
+          <div class="form-row">
+            <label>
+              Vị trí
+              <input type="text" id="newSensorLocation" placeholder="vd: Khu vực A" />
+            </label>
+            <div class="form-action-end">
+              <button type="submit" class="btn btn-primary">Đăng ký cảm biến</button>
+            </div>
+          </div>
+        </form>
+
+        <hr class="divider" />
+
+        <form id="manualReadingForm" class="stack-form">
+          <h3>Gửi dữ liệu đo thủ công (POST /sensors/{id}/readings)</h3>
+          <div class="form-row">
+            <label>
+              Cảm biến
+              <select id="manualSensorSelect"></select>
+            </label>
+            <label>
+              Giá trị đo *
+              <input type="number" step="any" id="manualReadingValue" placeholder="vd: 42.5" required />
+            </label>
+            <div class="form-action-end">
+              <button type="submit" class="btn btn-warning">Gửi dữ liệu</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel panel-wide">
+        <div class="panel-header">
+          <h2>Tra cứu Lịch sử theo Khoảng thời gian</h2>
+          <span class="hint">GET /sensors/{id}/readings</span>
+        </div>
+
+        <form id="historyFilterForm" class="filter-bar">
+          <label>
+            Cảm biến
+            <select id="historySensorSelect"></select>
+          </label>
+          <label>
+            Từ thời điểm
+            <input type="datetime-local" id="historyFrom" />
+          </label>
+          <label>
+            Đến thời điểm
+            <input type="datetime-local" id="historyTo" />
+          </label>
+          <label>
+            Trạng thái
+            <select id="historyStatus">
+              <option value="">Tất cả</option>
+              <option value="Alert">Vượt ngưỡng (Alert)</option>
+              <option value="Normal">Bình thường (Normal)</option>
+            </select>
+          </label>
+          <div class="filter-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-range="15m">15 phút</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-range="1h">1 giờ</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-range="all">Tất cả</button>
+            <button type="submit" class="btn btn-primary">Tra cứu</button>
+          </div>
+        </form>
+
+        <div id="historyMeta" class="history-meta"></div>
+        <div id="historyChartContainer" class="chart-container"></div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Thời điểm đo</th>
+                <th>Giá trị đo</th>
+                <th>Ngưỡng cảnh báo</th>
+                <th>Trạng thái</th>
+                <th>Correlation ID</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody">
+              <tr><td colspan="5" class="empty-state">Chọn cảm biến và nhấn Tra cứu.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="lib/signalr/signalr.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
