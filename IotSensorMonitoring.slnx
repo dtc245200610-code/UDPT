@@ -4,5 +4,6 @@
     <Project Path="src/SensorData/SensorData.csproj" />
     <Project Path="src/SensorApi/SensorApi.csproj" />
     <Project Path="src/MonitorWorker/MonitorWorker.csproj" />
+    <Project Path="src/NotificationService/NotificationService.csproj" />
   </Folder>
 </Solution>
