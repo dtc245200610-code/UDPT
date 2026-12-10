@@ -1,0 +1,25 @@
+# Build outputs
+bin/
+obj/
+out/
+publish/
+
+# IDE & OS
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+
+# Environment & secrets
+.env
+*.local.json
+
+# Test results
+TestResults/
+coverage/
+
+# Logs
+*.log
