@@ -1,0 +1,146 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: iot-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-iot_monitoring}
+      POSTGRES_USER: ${POSTGRES_USER:-iot_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-iot_password_123}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-iot_user} -d ${POSTGRES_DB:-iot_monitoring}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    container_name: iot-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-iot_mq}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-iot_mq_password_123}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  sensor-api:
+    build:
+      context: .
+      dockerfile: src/SensorApi/Dockerfile
+    container_name: iot-sensor-api
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-iot_monitoring};Username=${POSTGRES_USER:-iot_user};Password=${POSTGRES_PASSWORD:-iot_password_123}
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER:-iot_mq}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:-iot_mq_password_123}
+      Messaging__PublishTimeoutSeconds: 4
+    ports:
+      - "${SENSOR_API_PORT:-5001}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  monitor-worker:
+    build:
+      context: .
+      dockerfile: src/MonitorWorker/Dockerfile
+    container_name: iot-monitor-worker
+    environment:
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-iot_monitoring};Username=${POSTGRES_USER:-iot_user};Password=${POSTGRES_PASSWORD:-iot_password_123}
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER:-iot_mq}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:-iot_mq_password_123}
+      Worker__PrefetchCount: 1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: src/NotificationService/Dockerfile
+    container_name: iot-notification-service
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER:-iot_mq}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:-iot_mq_password_123}
+    ports:
+      - "${NOTIFICATION_SERVICE_PORT:-5002}:8080"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  dashboard-web:
+    build:
+      context: .
+      dockerfile: src/DashboardWeb/Dockerfile
+    container_name: iot-dashboard-web
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      SensorApi__BaseUrl: http://sensor-api:8080
+      PublicConfig__NotificationHubUrl: ${PUBLIC_NOTIFICATION_HUB_URL:-http://localhost:5002/hubs/alerts}
+    ports:
+      - "${DASHBOARD_WEB_PORT:-5000}:8080"
+    depends_on:
+      - sensor-api
+      - notification-service
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+  sensor-simulator:
+    build:
+      context: .
+      dockerfile: src/SensorSimulator/Dockerfile
+    container_name: iot-sensor-simulator
+    environment:
+      SensorApi__BaseUrl: http://sensor-api:8080
+      Simulation__IntervalMs: ${SIMULATOR_INTERVAL_MS:-3000}
+      Simulation__AlertProbability: ${SIMULATOR_ALERT_PROBABILITY:-0.25}
+    depends_on:
+      - sensor-api
+    networks:
+      - iot-network
+    restart: unless-stopped
+
+networks:
+  iot-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
