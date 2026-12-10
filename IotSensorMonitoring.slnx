@@ -2,5 +2,6 @@
   <Folder Name="/src/">
     <Project Path="src/BuildingBlocks/BuildingBlocks.csproj" />
     <Project Path="src/SensorData/SensorData.csproj" />
+    <Project Path="src/SensorApi/SensorApi.csproj" />
   </Folder>
 </Solution>
