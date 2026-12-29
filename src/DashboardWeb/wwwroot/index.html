@@ -31,8 +31,12 @@
         <strong id="kpiActiveAlerts" class="kpi-value">0</strong>
       </article>
       <article class="kpi-card">
-        <span class="kpi-label">Cảnh báo gần đây</span>
-        <strong id="kpiRecentAlerts" class="kpi-value">0</strong>
+        <span class="kpi-label">Tổng bản ghi DB</span>
+        <strong id="kpiTotalReadings" class="kpi-value">0</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Audit đã ghi nhận</span>
+        <strong id="kpiAuditAlerts" class="kpi-value">0</strong>
       </article>
       <article class="kpi-card">
         <span class="kpi-label">Cập nhật gần nhất</span>
@@ -160,6 +164,7 @@
         </form>
 
         <div id="historyMeta" class="history-meta"></div>
+        <div id="sensorStatsBar" class="stats-strip hidden"></div>
         <div id="historyChartContainer" class="chart-container"></div>
 
         <div class="table-wrap">
@@ -177,6 +182,15 @@
               <tr><td colspan="5" class="empty-state">Chọn cảm biến và nhấn Tra cứu.</td></tr>
             </tbody>
           </table>
+        </div>
+      </section>
+      <section class="panel panel-wide">
+        <div class="panel-header">
+          <h2>Thống kê Audit theo Cảm biến</h2>
+          <span id="auditStatusHint" class="hint">AuditService (RabbitMQ audit.alerts subscriber)</span>
+        </div>
+        <div id="auditSummaryGrid" class="audit-grid">
+          <p class="empty-state">Đang tải dữ liệu Audit...</p>
         </div>
       </section>
     </main>

@@ -12,10 +12,13 @@
     toastBanner: document.getElementById("toastBanner"),
     kpiTotalSensors: document.getElementById("kpiTotalSensors"),
     kpiActiveAlerts: document.getElementById("kpiActiveAlerts"),
-    kpiRecentAlerts: document.getElementById("kpiRecentAlerts"),
+    kpiTotalReadings: document.getElementById("kpiTotalReadings"),
+    kpiAuditAlerts: document.getElementById("kpiAuditAlerts"),
     kpiLastUpdated: document.getElementById("kpiLastUpdated"),
     sensorsGrid: document.getElementById("sensorsGrid"),
     alertsFeed: document.getElementById("alertsFeed"),
+    auditStatusHint: document.getElementById("auditStatusHint"),
+    auditSummaryGrid: document.getElementById("auditSummaryGrid"),
     createSensorForm: document.getElementById("createSensorForm"),
     manualReadingForm: document.getElementById("manualReadingForm"),
     manualSensorSelect: document.getElementById("manualSensorSelect"),
@@ -26,6 +29,7 @@
     historyTo: document.getElementById("historyTo"),
     historyStatus: document.getElementById("historyStatus"),
     historyMeta: document.getElementById("historyMeta"),
+    sensorStatsBar: document.getElementById("sensorStatsBar"),
     historyChartContainer: document.getElementById("historyChartContainer"),
     historyTableBody: document.getElementById("historyTableBody")
   };
@@ -89,7 +93,54 @@
     const activeAlerts = sensors.filter((s) => s.latestReading?.isAlert).length;
     els.kpiTotalSensors.textContent = String(sensors.length);
     els.kpiActiveAlerts.textContent = String(activeAlerts);
-    els.kpiRecentAlerts.textContent = String(state.alerts.length);
+  }
+
+  function renderAuditSummary(summary) {
+    if (!summary) {
+      els.auditStatusHint.textContent = "AuditService tạm thời không khả dụng (hệ thống chính vẫn hoạt động bình thường)";
+      els.auditSummaryGrid.innerHTML = '<p class="empty-state">Chưa kết nối được tới AuditService.</p>';
+      return;
+    }
+
+    els.kpiAuditAlerts.textContent = String(summary.totalAlertsRecorded ?? 0);
+    els.auditStatusHint.textContent = summary.lastAlertAt
+      ? `AuditService đang hoạt động • Ghi nhận gần nhất: ${formatTime(summary.lastAlertAt)}`
+      : "AuditService đang hoạt động • Chưa có cảnh báo vượt ngưỡng";
+
+    const items = summary.alertsBySensor || [];
+    if (items.length === 0) {
+      els.auditSummaryGrid.innerHTML = '<p class="empty-state">Chưa có cảnh báo nào được ghi trong Audit log.</p>';
+      return;
+    }
+
+    els.auditSummaryGrid.innerHTML = items
+      .map((item) => `
+        <article class="audit-card">
+          <div class="sensor-title">${escapeHtml(item.sensorName)}</div>
+          <div class="sensor-meta">${escapeHtml(item.sensorId)}</div>
+          <strong>${item.alertCount} lần vượt ngưỡng</strong>
+          <div class="sensor-meta">Lần cuối: ${item.lastValue} (ngưỡng ${item.lastThreshold}) • ${formatShortTime(item.lastAlertAt)}</div>
+        </article>
+      `)
+      .join("");
+  }
+
+  function renderSensorStats(stats) {
+    if (!stats || stats.totalReadings === 0) {
+      els.sensorStatsBar.classList.add("hidden");
+      els.sensorStatsBar.innerHTML = "";
+      return;
+    }
+
+    els.sensorStatsBar.classList.remove("hidden");
+    els.sensorStatsBar.innerHTML = `
+      <div class="stat-chip"><span>Tổng mẫu</span><strong>${stats.totalReadings}</strong></div>
+      <div class="stat-chip"><span>Bình thường</span><strong>${stats.normalCount}</strong></div>
+      <div class="stat-chip"><span>Vượt ngưỡng</span><strong>${stats.alertCount} (${stats.alertRatePercent}%)</strong></div>
+      <div class="stat-chip"><span>Thấp nhất</span><strong>${stats.minValue ?? "--"} ${escapeHtml(stats.unit)}</strong></div>
+      <div class="stat-chip"><span>Trung bình</span><strong>${stats.averageValue ?? "--"} ${escapeHtml(stats.unit)}</strong></div>
+      <div class="stat-chip"><span>Cao nhất</span><strong>${stats.maxValue ?? "--"} ${escapeHtml(stats.unit)}</strong></div>
+    `;
   }
 
   function syncSensorSelectors() {
@@ -267,7 +318,17 @@
     }
 
     try {
-      const data = await apiFetch(`/api/sensors/${encodeURIComponent(sensorId)}/readings?${params.toString()}`);
+      const rangeParams = new URLSearchParams();
+      if (els.historyFrom.value) rangeParams.set("from", new Date(els.historyFrom.value).toISOString());
+      if (els.historyTo.value) rangeParams.set("to", new Date(els.historyTo.value).toISOString());
+      const statsQuery = rangeParams.toString() ? `?${rangeParams.toString()}` : "";
+
+      const [data, stats] = await Promise.all([
+        apiFetch(`/api/sensors/${encodeURIComponent(sensorId)}/readings?${params.toString()}`),
+        apiFetch(`/api/sensors/${encodeURIComponent(sensorId)}/stats${statsQuery}`).catch(() => null)
+      ]);
+
+      renderSensorStats(stats);
       els.historyMeta.textContent =
         `Cảm biến: ${data.sensorName} (${data.sensorId}) • Tổng bản ghi khớp điều kiện: ${data.totalCount} (hiển thị ${data.readings.length} bản ghi mới nhất)`;
 
@@ -296,6 +357,18 @@
     }
   }
 
+  async function loadStatsAndAudit() {
+    const [overview, auditSummary] = await Promise.all([
+      apiFetch("/api/stats/overview").catch(() => null),
+      apiFetch("/api/audit/summary").catch(() => null)
+    ]);
+
+    if (overview) {
+      els.kpiTotalReadings.textContent = String(overview.totalReadings ?? 0);
+    }
+    renderAuditSummary(auditSummary);
+  }
+
   async function loadInitialData() {
     try {
       const [sensors, alerts] = await Promise.all([
@@ -310,6 +383,7 @@
       syncSensorSelectors();
       renderSensors();
       renderAlerts();
+      await loadStatsAndAudit();
       if (state.selectedHistorySensorId) {
         await loadHistory();
       }
@@ -351,6 +425,10 @@
       }
 
       els.kpiLastUpdated.textContent = formatShortTime(reading.measuredAt);
+      const currentTotal = Number(els.kpiTotalReadings.textContent || 0);
+      if (Number.isFinite(currentTotal)) {
+        els.kpiTotalReadings.textContent = String(currentTotal + 1);
+      }
       renderSensors();
 
       if (state.selectedHistorySensorId === reading.sensorId && !els.historyTo.value) {
@@ -365,6 +443,7 @@
       }
       renderAlerts();
       showToast(alert.message);
+      setTimeout(loadStatsAndAudit, 500);
     });
 
     connection.onreconnecting(() => {

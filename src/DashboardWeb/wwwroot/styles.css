@@ -405,6 +405,54 @@ select:focus {
   margin-bottom: 10px;
 }
 
+.stats-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.stat-chip {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stat-chip span {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.stat-chip strong {
+  font-size: 0.95rem;
+  color: var(--text);
+}
+
+.audit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.audit-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audit-card strong {
+  color: #fca5a5;
+  font-size: 1.25rem;
+}
+
 .chart-container {
   background: var(--bg);
   border: 1px solid var(--border);
