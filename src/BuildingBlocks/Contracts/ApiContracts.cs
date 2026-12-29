@@ -111,3 +111,17 @@ public sealed record SystemOverviewStatsDto(
     int SensorsWithActiveAlert,
     DateTimeOffset GeneratedAt);
 
+public sealed record SensorAlertCountDto(
+    string SensorId,
+    string SensorName,
+    int AlertCount,
+    double LastValue,
+    double LastThreshold,
+    DateTimeOffset LastAlertAt);
+
+public sealed record AuditSummaryDto(
+    int TotalAlertsRecorded,
+    DateTimeOffset? LastAlertAt,
+    IReadOnlyList<SensorAlertCountDto> AlertsBySensor);
+
+

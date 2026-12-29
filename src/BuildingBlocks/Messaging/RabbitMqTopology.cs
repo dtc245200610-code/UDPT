@@ -11,6 +11,7 @@ public static class RabbitMqTopology
     public const string SensorReadingsDlq = "sensor.readings.dlq";
     public const string NotificationReadingsQueue = "notification.readings";
     public const string NotificationAlertsQueue = "notification.alerts";
+    public const string AuditAlertsQueue = "audit.alerts";
 
     public const string ReadingReceivedRoutingKey = "sensor.reading.received";
     public const string ReadingProcessedRoutingKey = "sensor.reading.processed";
@@ -99,6 +100,21 @@ public static class RabbitMqTopology
 
         await channel.QueueBindAsync(
             queue: NotificationAlertsQueue,
+            exchange: EventsExchange,
+            routingKey: AlertTriggeredRoutingKey,
+            arguments: null,
+            cancellationToken: cancellationToken);
+
+        await channel.QueueDeclareAsync(
+            queue: AuditAlertsQueue,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            arguments: null,
+            cancellationToken: cancellationToken);
+
+        await channel.QueueBindAsync(
+            queue: AuditAlertsQueue,
             exchange: EventsExchange,
             routingKey: AlertTriggeredRoutingKey,
             arguments: null,

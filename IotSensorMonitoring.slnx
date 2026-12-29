@@ -5,6 +5,7 @@
     <Project Path="src/SensorApi/SensorApi.csproj" />
     <Project Path="src/MonitorWorker/MonitorWorker.csproj" />
     <Project Path="src/NotificationService/NotificationService.csproj" />
+    <Project Path="src/AuditService/AuditService.csproj" />
     <Project Path="src/SensorSimulator/SensorSimulator.csproj" />
     <Project Path="src/DashboardWeb/DashboardWeb.csproj" />
   </Folder>

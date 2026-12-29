@@ -104,6 +104,29 @@ services:
       - iot-network
     restart: unless-stopped
 
+  audit-service:
+    build:
+      context: .
+      dockerfile: src/AuditService/Dockerfile
+    container_name: iot-audit-service
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      RabbitMq__HostName: rabbitmq
+      RabbitMq__Port: 5672
+      RabbitMq__UserName: ${RABBITMQ_USER:-iot_mq}
+      RabbitMq__Password: ${RABBITMQ_PASSWORD:-iot_mq_password_123}
+      Audit__LogDirectory: /app/audit-logs
+    ports:
+      - "${AUDIT_SERVICE_PORT:-5003}:8080"
+    volumes:
+      - audit_logs:/app/audit-logs
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - iot-network
+    restart: unless-stopped
+
   dashboard-web:
     build:
       context: .
@@ -144,3 +167,4 @@ networks:
 volumes:
   postgres_data:
   rabbitmq_data:
+  audit_logs:
