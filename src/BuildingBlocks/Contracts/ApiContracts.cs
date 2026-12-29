@@ -87,3 +87,27 @@ public sealed record AlertNotificationDto(
     DateTimeOffset ProcessedAt,
     string CorrelationId,
     string Message);
+
+public sealed record SensorStatsDto(
+    string SensorId,
+    string SensorName,
+    string Unit,
+    double AlertThreshold,
+    DateTimeOffset? From,
+    DateTimeOffset? To,
+    int TotalReadings,
+    int NormalCount,
+    int AlertCount,
+    double AlertRatePercent,
+    double? MinValue,
+    double? MaxValue,
+    double? AverageValue,
+    DateTimeOffset? LastMeasuredAt);
+
+public sealed record SystemOverviewStatsDto(
+    int TotalSensors,
+    int TotalReadings,
+    int TotalAlerts,
+    int SensorsWithActiveAlert,
+    DateTimeOffset GeneratedAt);
+

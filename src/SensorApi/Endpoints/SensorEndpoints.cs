@@ -22,6 +22,8 @@ public static partial class SensorEndpoints
         app.MapPost("/sensors/{id}/readings", SubmitReadingAsync);
         app.MapGet("/sensors/{id}/readings/latest", GetLatestReadingAsync);
         app.MapGet("/sensors/{id}/readings", GetReadingHistoryAsync);
+        app.MapGet("/sensors/{id}/stats", GetSensorStatsAsync);
+        app.MapGet("/stats/overview", GetSystemOverviewStatsAsync);
         app.MapGet("/alerts", GetRecentAlertsAsync);
 
         return app;
@@ -411,6 +413,121 @@ public static partial class SensorEndpoints
             .ToListAsync(cancellationToken);
 
         return Results.Ok(alerts);
+    }
+
+    public static async Task<IResult> GetSensorStatsAsync(
+        string id,
+        DateTimeOffset? from,
+        DateTimeOffset? to,
+        IotDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var sensor = await db.Sensors
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+
+        if (sensor is null)
+        {
+            return Results.NotFound(new { error = $"Sensor '{id}' was not found." });
+        }
+
+        var fromUtc = from?.ToUniversalTime();
+        var toUtc = to?.ToUniversalTime();
+
+        if (fromUtc.HasValue && toUtc.HasValue && fromUtc.Value > toUtc.Value)
+        {
+            return Results.BadRequest(new { error = "'from' timestamp must be earlier than or equal to 'to'." });
+        }
+
+        var query = db.SensorReadings
+            .AsNoTracking()
+            .Where(r => r.SensorId == id);
+
+        if (fromUtc.HasValue)
+        {
+            query = query.Where(r => r.MeasuredAt >= fromUtc.Value);
+        }
+
+        if (toUtc.HasValue)
+        {
+            query = query.Where(r => r.MeasuredAt <= toUtc.Value);
+        }
+
+        var summary = await query
+            .GroupBy(r => r.SensorId)
+            .Select(g => new
+            {
+                Total = g.Count(),
+                Alerts = g.Sum(r => r.IsAlert ? 1 : 0),
+                Min = g.Min(r => r.Value),
+                Max = g.Max(r => r.Value),
+                Avg = g.Average(r => r.Value),
+                Last = g.Max(r => r.MeasuredAt)
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (summary is null)
+        {
+            return Results.Ok(new SensorStatsDto(
+                SensorId: sensor.Id,
+                SensorName: sensor.Name,
+                Unit: sensor.Unit,
+                AlertThreshold: sensor.AlertThreshold,
+                From: fromUtc,
+                To: toUtc,
+                TotalReadings: 0,
+                NormalCount: 0,
+                AlertCount: 0,
+                AlertRatePercent: 0,
+                MinValue: null,
+                MaxValue: null,
+                AverageValue: null,
+                LastMeasuredAt: null));
+        }
+
+        var normalCount = summary.Total - summary.Alerts;
+        var alertRate = summary.Total > 0 ? Math.Round(summary.Alerts * 100.0 / summary.Total, 2) : 0;
+
+        return Results.Ok(new SensorStatsDto(
+            SensorId: sensor.Id,
+            SensorName: sensor.Name,
+            Unit: sensor.Unit,
+            AlertThreshold: sensor.AlertThreshold,
+            From: fromUtc,
+            To: toUtc,
+            TotalReadings: summary.Total,
+            NormalCount: normalCount,
+            AlertCount: summary.Alerts,
+            AlertRatePercent: alertRate,
+            MinValue: Math.Round(summary.Min, 2),
+            MaxValue: Math.Round(summary.Max, 2),
+            AverageValue: Math.Round(summary.Avg, 2),
+            LastMeasuredAt: summary.Last));
+    }
+
+    public static async Task<IResult> GetSystemOverviewStatsAsync(
+        IotDbContext db,
+        CancellationToken cancellationToken)
+    {
+        var totalSensors = await db.Sensors.AsNoTracking().CountAsync(cancellationToken);
+        var totalReadings = await db.SensorReadings.AsNoTracking().CountAsync(cancellationToken);
+        var totalAlerts = await db.SensorReadings.AsNoTracking().CountAsync(r => r.IsAlert, cancellationToken);
+        var sensorsWithActiveAlert = await db.Sensors
+            .AsNoTracking()
+            .CountAsync(
+                s => s.Readings
+                    .OrderByDescending(r => r.MeasuredAt)
+                    .ThenByDescending(r => r.ProcessedAt)
+                    .Select(r => r.IsAlert)
+                    .FirstOrDefault(),
+                cancellationToken);
+
+        return Results.Ok(new SystemOverviewStatsDto(
+            TotalSensors: totalSensors,
+            TotalReadings: totalReadings,
+            TotalAlerts: totalAlerts,
+            SensorsWithActiveAlert: sensorsWithActiveAlert,
+            GeneratedAt: DateTimeOffset.UtcNow));
     }
 
     private static string GetCorrelationId(HttpContext context) =>
