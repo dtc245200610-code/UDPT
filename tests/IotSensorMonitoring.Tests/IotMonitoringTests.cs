@@ -335,6 +335,16 @@ public sealed class IotMonitoringTests
             T payload,
             string messageId,
             string correlationId,
+            CancellationToken cancellationToken = default) =>
+            PublishJsonAsync(exchange, routingKey, payload, messageId, correlationId, headers: null, cancellationToken);
+
+        public Task PublishJsonAsync<T>(
+            string exchange,
+            string routingKey,
+            T payload,
+            string messageId,
+            string correlationId,
+            IDictionary<string, object?>? headers,
             CancellationToken cancellationToken = default)
         {
             PublishedMessages.Add((exchange, routingKey, payload!, messageId, correlationId));

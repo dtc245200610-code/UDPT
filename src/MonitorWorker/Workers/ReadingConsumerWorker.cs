@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using BuildingBlocks.Contracts;
 using BuildingBlocks.Messaging;
+using Microsoft.Extensions.Options;
 using MonitorWorker.Services;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
@@ -15,17 +16,20 @@ public sealed class ReadingConsumerWorker : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IRabbitMqConnectionManager _connectionManager;
     private readonly IConfiguration _configuration;
+    private readonly RabbitMqOptions _rabbitOptions;
     private readonly ILogger<ReadingConsumerWorker> _logger;
 
     public ReadingConsumerWorker(
         IServiceScopeFactory scopeFactory,
         IRabbitMqConnectionManager connectionManager,
         IConfiguration configuration,
+        IOptions<RabbitMqOptions> rabbitOptions,
         ILogger<ReadingConsumerWorker> logger)
     {
         _scopeFactory = scopeFactory;
         _connectionManager = connectionManager;
         _configuration = configuration;
+        _rabbitOptions = rabbitOptions.Value;
         _logger = logger;
     }
 
@@ -161,22 +165,55 @@ public sealed class ReadingConsumerWorker : BackgroundService
         }
         catch (Exception ex)
         {
+            var retryCount = RabbitMqHeaders.GetRetryCount(eventArgs.BasicProperties?.Headers);
+            var maxRetries = Math.Max(0, _rabbitOptions.MaxConsumerRetryCount);
+
+            if (retryCount >= maxRetries)
+            {
+                _logger.LogError(
+                    ex,
+                    "Exhausted {MaxRetries} consumer retries for reading {ReadingId} (Sensor={SensorId}). Routing to DLQ.",
+                    maxRetries,
+                    readingEvent.ReadingId,
+                    readingEvent.SensorId);
+                await SafeNackAsync(channel, eventArgs.DeliveryTag, requeue: false);
+                return;
+            }
+
+            var nextRetry = retryCount + 1;
+            var backoffSeconds = Math.Min(10, nextRetry * 2);
+
             _logger.LogWarning(
                 ex,
-                "Transient error processing reading {ReadingId} for sensor {SensorId}. Backing off 2s and requeueing...",
+                "Transient error processing reading {ReadingId} for sensor {SensorId}. Scheduling retry {Retry}/{MaxRetries} in {DelaySeconds}s...",
                 readingEvent.ReadingId,
-                readingEvent.SensorId);
+                readingEvent.SensorId,
+                nextRetry,
+                maxRetries,
+                backoffSeconds);
 
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
-            }
-            catch (OperationCanceledException)
-            {
-                // Ignore cancellation during backoff.
-            }
+                await Task.Delay(TimeSpan.FromSeconds(backoffSeconds), stoppingToken);
+                await _connectionManager.PublishJsonAsync(
+                    exchange: RabbitMqTopology.EventsExchange,
+                    routingKey: RabbitMqTopology.ReadingReceivedRoutingKey,
+                    payload: readingEvent,
+                    messageId: readingEvent.ReadingId.ToString(),
+                    correlationId: readingEvent.CorrelationId,
+                    headers: new Dictionary<string, object?>
+                    {
+                        [RabbitMqHeaders.RetryCount] = nextRetry
+                    },
+                    cancellationToken: stoppingToken);
 
-            await SafeNackAsync(channel, eventArgs.DeliveryTag, requeue: true);
+                await channel.BasicAckAsync(eventArgs.DeliveryTag, multiple: false, cancellationToken: stoppingToken);
+            }
+            catch (Exception retryEx)
+            {
+                _logger.LogWarning(retryEx, "Failed to republish retry for reading {ReadingId}; requeueing original message.", readingEvent.ReadingId);
+                await SafeNackAsync(channel, eventArgs.DeliveryTag, requeue: true);
+            }
         }
     }
 

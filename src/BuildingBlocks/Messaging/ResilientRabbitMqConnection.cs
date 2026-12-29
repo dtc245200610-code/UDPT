@@ -16,6 +16,14 @@ public interface IRabbitMqConnectionManager : IAsyncDisposable
         string messageId,
         string correlationId,
         CancellationToken cancellationToken = default);
+    Task PublishJsonAsync<T>(
+        string exchange,
+        string routingKey,
+        T payload,
+        string messageId,
+        string correlationId,
+        IDictionary<string, object?>? headers,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed class RabbitMqConnectionManager : IRabbitMqConnectionManager
@@ -132,12 +140,22 @@ public sealed class RabbitMqConnectionManager : IRabbitMqConnectionManager
         }
     }
 
+    public Task PublishJsonAsync<T>(
+        string exchange,
+        string routingKey,
+        T payload,
+        string messageId,
+        string correlationId,
+        CancellationToken cancellationToken = default) =>
+        PublishJsonAsync(exchange, routingKey, payload, messageId, correlationId, headers: null, cancellationToken);
+
     public async Task PublishJsonAsync<T>(
         string exchange,
         string routingKey,
         T payload,
         string messageId,
         string correlationId,
+        IDictionary<string, object?>? headers,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -145,6 +163,18 @@ public sealed class RabbitMqConnectionManager : IRabbitMqConnectionManager
         var maxAttempts = Math.Max(1, _options.MaxPublishAttempts);
         var json = JsonSerializer.Serialize(payload, JsonOptions);
         var body = Encoding.UTF8.GetBytes(json);
+
+        var mergedHeaders = new Dictionary<string, object?>
+        {
+            [RabbitMqHeaders.CorrelationId] = correlationId
+        };
+        if (headers is not null)
+        {
+            foreach (var (key, value) in headers)
+            {
+                mergedHeaders[key] = value;
+            }
+        }
 
         Exception? lastException = null;
 
@@ -163,10 +193,7 @@ public sealed class RabbitMqConnectionManager : IRabbitMqConnectionManager
                     MessageId = messageId,
                     CorrelationId = correlationId,
                     Persistent = true,
-                    Headers = new Dictionary<string, object?>
-                    {
-                        ["x-correlation-id"] = correlationId
-                    }
+                    Headers = mergedHeaders
                 };
 
                 await channel.BasicPublishAsync(
