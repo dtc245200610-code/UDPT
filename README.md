@@ -21,8 +21,11 @@ DashboardWeb (Web App) ◄──SignalR── NotificationService ◄───�
 - **`src/SensorApi`**: ASP.NET Core Minimal API (.NET 10) cung cấp các endpoint đăng ký cảm biến, tiếp nhận dữ liệu đo (đưa vào RabbitMQ), tra cứu dữ liệu mới nhất, tra cứu lịch sử theo khoảng thời gian, kiểm tra `/health`.
 - **`src/MonitorWorker`**: Worker Service lắng nghe queue `sensor.readings`, kiểm tra idempotency theo `ReadingId`, lưu PostgreSQL, đánh giá ngưỡng cảnh báo (`Value > AlertThreshold`), phát sự kiện `sensor.reading.processed` và `sensor.alert.triggered`. Hỗ trợ Dead-Letter Queue (`sensor.readings.dlq`) cho message hỏng hoặc sensor không tồn tại.
 - **`src/NotificationService`**: ASP.NET Core + SignalR Hub (`/hubs/alerts`), tiêu thụ sự kiện từ `notification.readings` và `notification.alerts`, đẩy `ReadingUpdated` và `AlertTriggered` realtime tới client.
+- **`src/AuditService`**: Subscriber độc lập lắng nghe queue `audit.alerts` trên RabbitMQ, ghi log kiểm toán dạng JSON Lines (`alerts.jsonl`) và cung cấp API `/audit/alerts`, `/audit/summary`.
 - **`src/SensorSimulator`**: Ứng dụng Console giả lập nhiều cảm biến chạy song song (`temp-01`, `hum-01`, `co2-01`, `power-01`), tự động đăng ký cảm biến và có bộ đệm local (`Channel`) để phục hồi khi API/Broker tạm gián đoạn.
-- **`src/DashboardWeb`**: Web App hiển thị trạng thái cảm biến gần thời gian thực, luồng cảnh báo SignalR, biểu đồ SVG + bảng tra cứu lịch sử, và form test đăng ký/gửi dữ liệu thủ công.
+- **`src/DashboardWeb`**: Web App hiển thị trạng thái cảm biến gần thời gian thực, luồng cảnh báo SignalR, biểu đồ SVG + bảng tra cứu lịch sử, thống kê Min/Max/Avg & Audit summary, và form test đăng ký/gửi dữ liệu thủ công.
+
+Xem sơ đồ kiến trúc chi tiết và sơ đồ tuần tự tại [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## 2. API tối thiểu & mở rộng
 
@@ -33,8 +36,11 @@ DashboardWeb (Web App) ◄──SignalR── NotificationService ◄───�
 | `POST` | `/sensors/{id}/readings` | Tiếp nhận dữ liệu đo và đẩy vào hàng đợi RabbitMQ (`202 Accepted`) |
 | `GET` | `/sensors/{id}/readings/latest` | Tra cứu dữ liệu đo gần nhất của cảm biến |
 | `GET` | `/sensors/{id}/readings` | Tra cứu lịch sử theo khoảng thời gian (`from`, `to`, `status`, `limit`) |
+| `GET` | `/sensors/{id}/stats` | Thống kê số mẫu, tỷ lệ cảnh báo, Min/Max/Avg của cảm biến |
+| `GET` | `/stats/overview` | Thống kê tổng quan toàn hệ thống |
 | `PUT` | `/sensors/{id}/threshold` | Cập nhật ngưỡng cảnh báo của cảm biến |
 | `GET` | `/alerts` | Lấy danh sách cảnh báo gần đây |
+| `GET` | `/audit/summary` | *(AuditService - port 5003)* Tổng hợp số lần cảnh báo theo cảm biến |
 | `GET` | `/health` | Kiểm tra trạng thái hoạt động của service |
 
 ## 3. Yêu cầu môi trường
@@ -58,6 +64,7 @@ DashboardWeb (Web App) ◄──SignalR── NotificationService ◄───�
    - **Dashboard Web (Realtime UI):** http://localhost:5000
    - **Sensor API:** http://localhost:5001 (ví dụ `GET http://localhost:5001/sensors`)
    - **Notification Service (SignalR Hub):** http://localhost:5002/hubs/alerts
+   - **Audit Service:** http://localhost:5003/audit/summary
    - **RabbitMQ Management UI:** http://localhost:15672 (user/pass mặc định: `iot_mq` / `iot_mq_password_123`)
    - **PostgreSQL:** `localhost:5432` (`iot_monitoring`, user `iot_user`)
 

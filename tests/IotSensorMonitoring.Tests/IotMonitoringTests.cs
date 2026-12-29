@@ -1,4 +1,6 @@
+using System.Text;
 using System.Text.Json;
+using AuditService.Services;
 using BuildingBlocks.Contracts;
 using BuildingBlocks.Messaging;
 using Microsoft.AspNetCore.Http;
@@ -320,6 +322,170 @@ public sealed class IotMonitoringTests
             CancellationToken.None);
         await downResult.ExecuteAsync(downCtx);
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, downCtx.Response.StatusCode);
+    }
+
+    [Fact]
+    public void RabbitMqHeaders_GetRetryCount_HandlesAllHeaderTypes()
+    {
+        Assert.Equal(0, RabbitMqHeaders.GetRetryCount(null));
+        Assert.Equal(0, RabbitMqHeaders.GetRetryCount(new Dictionary<string, object?>()));
+        Assert.Equal(2, RabbitMqHeaders.GetRetryCount(new Dictionary<string, object?> { [RabbitMqHeaders.RetryCount] = 2 }));
+        Assert.Equal(3, RabbitMqHeaders.GetRetryCount(new Dictionary<string, object?> { [RabbitMqHeaders.RetryCount] = 3L }));
+        Assert.Equal(4, RabbitMqHeaders.GetRetryCount(new Dictionary<string, object?>
+        {
+            [RabbitMqHeaders.RetryCount] = Encoding.UTF8.GetBytes("4")
+        }));
+        Assert.Equal(0, RabbitMqHeaders.GetRetryCount(new Dictionary<string, object?> { [RabbitMqHeaders.RetryCount] = -5 }));
+    }
+
+    [Fact]
+    public async Task SensorEndpoints_GetStats_ReturnsAggregatesAndOverviewCorrectly()
+    {
+        await using var db = CreateInMemoryDb(nameof(SensorEndpoints_GetStats_ReturnsAggregatesAndOverviewCorrectly));
+        var now = DateTimeOffset.UtcNow;
+
+        db.Sensors.AddRange(
+            new SensorEntity
+            {
+                Id = "temp-stats",
+                Name = "Server Temp",
+                Type = "Temperature",
+                Unit = "°C",
+                Location = "Room A",
+                AlertThreshold = 30.0,
+                CreatedAt = now.AddHours(-2),
+                UpdatedAt = now.AddHours(-2)
+            },
+            new SensorEntity
+            {
+                Id = "hum-stats",
+                Name = "Lab Humidity",
+                Type = "Humidity",
+                Unit = "%",
+                Location = "Room B",
+                AlertThreshold = 70.0,
+                CreatedAt = now.AddHours(-1),
+                UpdatedAt = now.AddHours(-1)
+            });
+
+        db.SensorReadings.AddRange(
+            new SensorReadingEntity
+            {
+                Id = Guid.NewGuid(),
+                SensorId = "temp-stats",
+                MeasuredAt = now.AddMinutes(-30),
+                Value = 25.0,
+                AlertThreshold = 30.0,
+                AlertStatus = AlertStatuses.Normal,
+                IsAlert = false,
+                CorrelationId = "s1",
+                ProcessedAt = now.AddMinutes(-30)
+            },
+            new SensorReadingEntity
+            {
+                Id = Guid.NewGuid(),
+                SensorId = "temp-stats",
+                MeasuredAt = now.AddMinutes(-20),
+                Value = 35.0,
+                AlertThreshold = 30.0,
+                AlertStatus = AlertStatuses.Alert,
+                IsAlert = true,
+                CorrelationId = "s2",
+                ProcessedAt = now.AddMinutes(-20)
+            },
+            new SensorReadingEntity
+            {
+                Id = Guid.NewGuid(),
+                SensorId = "temp-stats",
+                MeasuredAt = now.AddMinutes(-10),
+                Value = 30.0,
+                AlertThreshold = 30.0,
+                AlertStatus = AlertStatuses.Normal,
+                IsAlert = false,
+                CorrelationId = "s3",
+                ProcessedAt = now.AddMinutes(-10)
+            });
+        await db.SaveChangesAsync();
+
+        var statsCtx = CreateHttpContext();
+        var statsResult = await SensorEndpoints.GetSensorStatsAsync(
+            "temp-stats",
+            from: null,
+            to: null,
+            db: db,
+            cancellationToken: CancellationToken.None);
+        await statsResult.ExecuteAsync(statsCtx);
+        Assert.Equal(StatusCodes.Status200OK, statsCtx.Response.StatusCode);
+
+        var statsDto = await ReadResponseBodyAsync<SensorStatsDto>(statsCtx);
+        Assert.NotNull(statsDto);
+        Assert.Equal(3, statsDto!.TotalReadings);
+        Assert.Equal(2, statsDto.NormalCount);
+        Assert.Equal(1, statsDto.AlertCount);
+        Assert.Equal(25.0, statsDto.MinValue);
+        Assert.Equal(35.0, statsDto.MaxValue);
+        Assert.Equal(30.0, statsDto.AverageValue);
+
+        var overviewCtx = CreateHttpContext();
+        var overviewResult = await SensorEndpoints.GetSystemOverviewStatsAsync(db, CancellationToken.None);
+        await overviewResult.ExecuteAsync(overviewCtx);
+        Assert.Equal(StatusCodes.Status200OK, overviewCtx.Response.StatusCode);
+
+        var overviewDto = await ReadResponseBodyAsync<SystemOverviewStatsDto>(overviewCtx);
+        Assert.NotNull(overviewDto);
+        Assert.Equal(2, overviewDto!.TotalSensors);
+        Assert.Equal(3, overviewDto.TotalReadings);
+        Assert.Equal(1, overviewDto.TotalAlerts);
+        Assert.Equal(0, overviewDto.SensorsWithActiveAlert);
+    }
+
+    [Fact]
+    public async Task AuditTrailStore_RecordsIdempotentlyAndPersistsToDisk()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "iot-audit-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var readingId = Guid.NewGuid();
+            var alertEvent = new SensorAlertTriggeredEvent(
+                ReadingId: readingId,
+                SensorId: "temp-01",
+                SensorName: "Server Temp",
+                Unit: "°C",
+                Location: "Room A",
+                Value: 41.2,
+                AlertThreshold: 35.0,
+                AlertStatus: AlertStatuses.Alert,
+                MeasuredAt: DateTimeOffset.UtcNow,
+                ProcessedAt: DateTimeOffset.UtcNow,
+                CorrelationId: "audit-corr-1",
+                Message: "Over threshold");
+
+            using (var store = new AuditTrailStore(tempDir, maxInMemoryEntries: 50))
+            {
+                var first = await store.RecordAlertAsync(alertEvent);
+                var duplicate = await store.RecordAlertAsync(alertEvent);
+
+                Assert.True(first);
+                Assert.False(duplicate);
+                Assert.Equal(1, store.TotalRecorded);
+            }
+
+            // Reload from alerts.jsonl into a new store instance
+            using var reloadedStore = new AuditTrailStore(tempDir, maxInMemoryEntries: 50);
+            Assert.Equal(1, reloadedStore.TotalRecorded);
+            var summary = await reloadedStore.GetSummaryAsync();
+            Assert.Equal(1, summary.TotalAlertsRecorded);
+            var sensorRow = Assert.Single(summary.AlertsBySensor);
+            Assert.Equal("temp-01", sensorRow.SensorId);
+            Assert.Equal(1, sensorRow.AlertCount);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
     }
 
     private sealed class FakeRabbitMqConnectionManager : IRabbitMqConnectionManager

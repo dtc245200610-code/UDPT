@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\src\SensorData\SensorData.csproj" />
     <ProjectReference Include="..\..\src\SensorApi\SensorApi.csproj" />
     <ProjectReference Include="..\..\src\MonitorWorker\MonitorWorker.csproj" />
+    <ProjectReference Include="..\..\src\AuditService\AuditService.csproj" />
   </ItemGroup>
 
   <ItemGroup>
