@@ -25,7 +25,7 @@ DashboardWeb (Web App) ◄──SignalR── NotificationService ◄───�
 - **`src/SensorSimulator`**: Ứng dụng Console giả lập nhiều cảm biến chạy song song (`temp-01`, `hum-01`, `co2-01`, `power-01`), tự động đăng ký cảm biến và có bộ đệm local (`Channel`) để phục hồi khi API/Broker tạm gián đoạn.
 - **`src/DashboardWeb`**: Web App hiển thị trạng thái cảm biến gần thời gian thực, luồng cảnh báo SignalR, biểu đồ SVG + bảng tra cứu lịch sử, thống kê Min/Max/Avg & Audit summary, và form test đăng ký/gửi dữ liệu thủ công.
 
-Xem sơ đồ kiến trúc chi tiết và sơ đồ tuần tự tại [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Xem sơ đồ kiến trúc chi tiết tại [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) và dàn ý báo cáo + checklist bảo vệ tại [docs/REPORT_OUTLINE.md](docs/REPORT_OUTLINE.md).
 
 ## 2. API tối thiểu & mở rộng
 
@@ -95,11 +95,16 @@ Xem sơ đồ kiến trúc chi tiết và sơ đồ tuần tự tại [docs/ARCH
 - **Tạm dừng `SensorApi` hoặc `RabbitMQ`:**
   `SensorSimulator` tự giữ dữ liệu vào bộ đệm nội bộ và gửi bù khi service khôi phục; các service sử dụng RabbitMQ tự động reconnect bằng cơ chế retry/backoff.
 
-## 6. Kiểm thử (Unit Tests)
+## 6. Kiểm thử (Unit Tests & Smoke Test)
 
-Chạy kiểm thử tự động:
+Chạy kiểm thử đơn vị (không cần Docker):
 ```bash
 dotnet test IotSensorMonitoring.slnx
+```
+
+Chạy kiểm thử thông suốt toàn hệ thống sau khi `docker compose up --build`:
+```powershell
+.\scripts\smoke-test.ps1
 ```
 
 ## 7. Kiểm tra nhanh bằng `curl`
