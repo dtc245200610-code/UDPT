@@ -6,6 +6,7 @@ if (string.IsNullOrWhiteSpace(sensorApiBaseUrl))
     throw new InvalidOperationException("Configuration 'SensorApi:BaseUrl' is required.");
 }
 
+var notificationServiceBaseUrl = builder.Configuration["NotificationService:BaseUrl"] ?? "http://localhost:5002";
 var auditServiceBaseUrl = builder.Configuration["AuditService:BaseUrl"] ?? "http://localhost:5003";
 var publicHubUrl = builder.Configuration["PublicConfig:NotificationHubUrl"] ?? "http://localhost:5002/hubs/alerts";
 
@@ -13,6 +14,12 @@ builder.Services.AddHttpClient("SensorApi", client =>
 {
     client.BaseAddress = new Uri(sensorApiBaseUrl.TrimEnd('/'));
     client.Timeout = TimeSpan.FromSeconds(10);
+});
+
+builder.Services.AddHttpClient("NotificationService", client =>
+{
+    client.BaseAddress = new Uri(notificationServiceBaseUrl.TrimEnd('/'));
+    client.Timeout = TimeSpan.FromSeconds(5);
 });
 
 builder.Services.AddHttpClient("AuditService", client =>
@@ -28,16 +35,36 @@ app.UseStaticFiles();
 
 app.MapGet("/health", async (IHttpClientFactory httpClientFactory, CancellationToken ct) =>
 {
-    var sensorApiReachable = await ProbeHealthAsync(httpClientFactory, "SensorApi", ct);
-    var auditServiceReachable = await ProbeHealthAsync(httpClientFactory, "AuditService", ct);
+    var sensorApiTask = ProbeHealthDetailsAsync(httpClientFactory, "SensorApi", ct);
+    var notificationTask = ProbeHealthDetailsAsync(httpClientFactory, "NotificationService", ct);
+    var auditTask = ProbeHealthDetailsAsync(httpClientFactory, "AuditService", ct);
+    await Task.WhenAll(sensorApiTask, notificationTask, auditTask);
 
     return Results.Ok(new
     {
         service = "DashboardWeb",
         status = "Healthy",
-        sensorApiReachable,
-        auditServiceReachable,
+        sensorApiReachable = sensorApiTask.Result.Reachable,
+        notificationServiceReachable = notificationTask.Result.Reachable,
+        auditServiceReachable = auditTask.Result.Reachable,
         utcTime = DateTimeOffset.UtcNow
+    });
+});
+
+app.MapGet("/api/system-health", async (IHttpClientFactory httpClientFactory, CancellationToken ct) =>
+{
+    var sensorApiTask = ProbeHealthDetailsAsync(httpClientFactory, "SensorApi", ct);
+    var notificationTask = ProbeHealthDetailsAsync(httpClientFactory, "NotificationService", ct);
+    var auditTask = ProbeHealthDetailsAsync(httpClientFactory, "AuditService", ct);
+    await Task.WhenAll(sensorApiTask, notificationTask, auditTask);
+
+    return Results.Ok(new
+    {
+        dashboard = "Healthy",
+        sensorApi = sensorApiTask.Result,
+        notificationService = notificationTask.Result,
+        auditService = auditTask.Result,
+        checkedAt = DateTimeOffset.UtcNow
     });
 });
 
@@ -81,7 +108,7 @@ app.MapGet("/api/audit/alerts", (HttpContext ctx, IHttpClientFactory f, Cancella
 
 await app.RunAsync();
 
-static async Task<bool> ProbeHealthAsync(
+static async Task<ServiceHealthSnapshot> ProbeHealthDetailsAsync(
     IHttpClientFactory httpClientFactory,
     string clientName,
     CancellationToken cancellationToken)
@@ -90,11 +117,34 @@ static async Task<bool> ProbeHealthAsync(
     {
         var client = httpClientFactory.CreateClient(clientName);
         using var resp = await client.GetAsync("/health", cancellationToken);
-        return resp.IsSuccessStatusCode;
+        var json = await resp.Content.ReadAsStringAsync(cancellationToken);
+
+        string? status = null;
+        string? database = null;
+        string? rabbitMq = null;
+
+        if (!string.IsNullOrWhiteSpace(json))
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("status", out var s)) status = s.GetString();
+            if (root.TryGetProperty("database", out var d)) database = d.GetString();
+            if (root.TryGetProperty("rabbitMq", out var r)) rabbitMq = r.GetString();
+        }
+
+        return new ServiceHealthSnapshot(
+            Reachable: resp.IsSuccessStatusCode,
+            Status: status ?? (resp.IsSuccessStatusCode ? "Healthy" : "Unavailable"),
+            Database: database,
+            RabbitMq: rabbitMq);
     }
     catch
     {
-        return false;
+        return new ServiceHealthSnapshot(
+            Reachable: false,
+            Status: "Unavailable",
+            Database: null,
+            RabbitMq: null);
     }
 }
 
@@ -142,3 +192,9 @@ static async Task<IResult> ForwardAsync(
             statusCode: StatusCodes.Status503ServiceUnavailable);
     }
 }
+
+sealed record ServiceHealthSnapshot(
+    bool Reachable,
+    string Status,
+    string? Database,
+    string? RabbitMq);

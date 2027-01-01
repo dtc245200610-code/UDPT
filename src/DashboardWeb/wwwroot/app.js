@@ -3,11 +3,13 @@
     sensors: new Map(),
     alerts: [],
     selectedHistorySensorId: null,
+    lastHistoryData: null,
     hubConnection: null
   };
 
   const els = {
     signalrStatus: document.getElementById("signalrStatus"),
+    serviceHealthBar: document.getElementById("serviceHealthBar"),
     refreshAllBtn: document.getElementById("refreshAllBtn"),
     toastBanner: document.getElementById("toastBanner"),
     kpiTotalSensors: document.getElementById("kpiTotalSensors"),
@@ -31,7 +33,8 @@
     historyMeta: document.getElementById("historyMeta"),
     sensorStatsBar: document.getElementById("sensorStatsBar"),
     historyChartContainer: document.getElementById("historyChartContainer"),
-    historyTableBody: document.getElementById("historyTableBody")
+    historyTableBody: document.getElementById("historyTableBody"),
+    exportCsvBtn: document.getElementById("exportCsvBtn")
   };
 
   function escapeHtml(value) {
@@ -328,6 +331,7 @@
         apiFetch(`/api/sensors/${encodeURIComponent(sensorId)}/stats${statsQuery}`).catch(() => null)
       ]);
 
+      state.lastHistoryData = data;
       renderSensorStats(stats);
       els.historyMeta.textContent =
         `Cảm biến: ${data.sensorName} (${data.sensorId}) • Tổng bản ghi khớp điều kiện: ${data.totalCount} (hiển thị ${data.readings.length} bản ghi mới nhất)`;
@@ -357,16 +361,45 @@
     }
   }
 
+  function renderSystemHealth(health) {
+    if (!health) {
+      els.serviceHealthBar.innerHTML = '<span class="health-chip down">Không kiểm tra được trạng thái các service</span>';
+      return;
+    }
+
+    const sensorApi = health.sensorApi || {};
+    const notif = health.notificationService || {};
+    const audit = health.auditService || {};
+    const rabbitOk = sensorApi.rabbitMq === "Connected" || notif.rabbitMq === "Connected";
+
+    const chips = [
+      { label: "SensorApi", ok: sensorApi.reachable, warn: sensorApi.reachable && sensorApi.status === "Degraded", text: sensorApi.status || "Unavailable" },
+      { label: "PostgreSQL", ok: sensorApi.database === "Connected", warn: false, text: sensorApi.database || "Unknown" },
+      { label: "RabbitMQ", ok: rabbitOk, warn: false, text: rabbitOk ? "Connected" : "Reconnecting/Down" },
+      { label: "NotificationService", ok: notif.reachable, warn: notif.reachable && notif.status === "Degraded", text: notif.status || "Unavailable" },
+      { label: "AuditService", ok: audit.reachable, warn: audit.reachable && audit.status === "Degraded", text: audit.status || "Unavailable" }
+    ];
+
+    els.serviceHealthBar.innerHTML = chips
+      .map((c) => {
+        const cls = c.warn ? "warn" : c.ok ? "ok" : "down";
+        return `<span class="health-chip ${cls}">${escapeHtml(c.label)}: <strong>${escapeHtml(c.text)}</strong></span>`;
+      })
+      .join("");
+  }
+
   async function loadStatsAndAudit() {
-    const [overview, auditSummary] = await Promise.all([
+    const [overview, auditSummary, systemHealth] = await Promise.all([
       apiFetch("/api/stats/overview").catch(() => null),
-      apiFetch("/api/audit/summary").catch(() => null)
+      apiFetch("/api/audit/summary").catch(() => null),
+      apiFetch("/api/system-health").catch(() => null)
     ]);
 
     if (overview) {
       els.kpiTotalReadings.textContent = String(overview.totalReadings ?? 0);
     }
     renderAuditSummary(auditSummary);
+    renderSystemHealth(systemHealth);
   }
 
   async function loadInitialData() {
@@ -420,7 +453,47 @@
         existing.alertThreshold = reading.alertThreshold;
       } else {
         // New sensor registered externally: reload full list
-        loadInitialData();
+        function toCsvCell(value) {
+    let text = String(value ?? "");
+    if (/^[=+\-@]/.test(text)) {
+      text = `'${text}`;
+    }
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  els.exportCsvBtn.addEventListener("click", () => {
+    const data = state.lastHistoryData;
+    if (!data || !Array.isArray(data.readings) || data.readings.length === 0) {
+      showToast("Chưa có dữ liệu lịch sử để xuất CSV.");
+      return;
+    }
+
+    const header = ["ReadingId", "SensorId", "SensorName", "MeasuredAt", "Value", "Unit", "AlertThreshold", "AlertStatus", "CorrelationId"];
+    const rows = data.readings.map((r) => [
+      r.readingId,
+      r.sensorId,
+      r.sensorName,
+      r.measuredAt,
+      r.value,
+      r.unit,
+      r.alertThreshold,
+      r.alertStatus,
+      r.correlationId
+    ]);
+
+    const csvContent = "\uFEFF" + [header, ...rows].map((row) => row.map(toCsvCell).join(",")).join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${data.sensorId || "sensor"}-history.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  });
+
+  loadInitialData();
         return;
       }
 
@@ -587,6 +660,46 @@
       }
       await loadHistory();
     });
+  });
+
+  function toCsvCell(value) {
+    let text = String(value ?? "");
+    if (/^[=+\-@]/.test(text)) {
+      text = `'${text}`;
+    }
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  els.exportCsvBtn.addEventListener("click", () => {
+    const data = state.lastHistoryData;
+    if (!data || !Array.isArray(data.readings) || data.readings.length === 0) {
+      showToast("Chưa có dữ liệu lịch sử để xuất CSV.");
+      return;
+    }
+
+    const header = ["ReadingId", "SensorId", "SensorName", "MeasuredAt", "Value", "Unit", "AlertThreshold", "AlertStatus", "CorrelationId"];
+    const rows = data.readings.map((r) => [
+      r.readingId,
+      r.sensorId,
+      r.sensorName,
+      r.measuredAt,
+      r.value,
+      r.unit,
+      r.alertThreshold,
+      r.alertStatus,
+      r.correlationId
+    ]);
+
+    const csvContent = "\uFEFF" + [header, ...rows].map((row) => row.map(toCsvCell).join(",")).join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${data.sensorId || "sensor"}-history.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   });
 
   loadInitialData();

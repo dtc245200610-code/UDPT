@@ -19,6 +19,8 @@
       </div>
     </header>
 
+    <div id="serviceHealthBar" class="health-bar" aria-label="Trạng thái các dịch vụ"></div>
+
     <div id="toastBanner" class="toast-banner hidden" role="alert"></div>
 
     <section class="kpi-grid">
@@ -160,6 +162,7 @@
             <button type="button" class="btn btn-secondary btn-sm" data-range="1h">1 giờ</button>
             <button type="button" class="btn btn-secondary btn-sm" data-range="all">Tất cả</button>
             <button type="submit" class="btn btn-primary">Tra cứu</button>
+            <button type="button" id="exportCsvBtn" class="btn btn-secondary">Xuất CSV</button>
           </div>
         </form>
 
