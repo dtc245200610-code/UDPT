@@ -488,6 +488,208 @@ public sealed class IotMonitoringTests
         }
     }
 
+    [Fact]
+    public async Task SensorEndpoints_UpdateThreshold_UpdatesValueAndHandlesMissingSensor()
+    {
+        await using var db = CreateInMemoryDb(nameof(SensorEndpoints_UpdateThreshold_UpdatesValueAndHandlesMissingSensor));
+        db.Sensors.Add(new SensorEntity
+        {
+            Id = "temp-upd",
+            Name = "Temp Update",
+            Type = "Temperature",
+            Unit = "°C",
+            Location = "Lab",
+            AlertThreshold = 30.0,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var okCtx = CreateHttpContext("corr-upd");
+        var okResult = await SensorEndpoints.UpdateThresholdAsync(
+            "temp-upd",
+            new UpdateThresholdRequest(42.5),
+            db,
+            okCtx,
+            NullLoggerFactory.Instance,
+            CancellationToken.None);
+        await okResult.ExecuteAsync(okCtx);
+        Assert.Equal(StatusCodes.Status200OK, okCtx.Response.StatusCode);
+
+        var updated = await ReadResponseBodyAsync<SensorDto>(okCtx);
+        Assert.NotNull(updated);
+        Assert.Equal(42.5, updated!.AlertThreshold);
+
+        var missCtx = CreateHttpContext("corr-miss");
+        var missResult = await SensorEndpoints.UpdateThresholdAsync(
+            "does-not-exist",
+            new UpdateThresholdRequest(20.0),
+            db,
+            missCtx,
+            NullLoggerFactory.Instance,
+            CancellationToken.None);
+        await missResult.ExecuteAsync(missCtx);
+        Assert.Equal(StatusCodes.Status404NotFound, missCtx.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task SensorEndpoints_GetReadingHistory_ValidatesTimeRangeAndStatusFilter()
+    {
+        await using var db = CreateInMemoryDb(nameof(SensorEndpoints_GetReadingHistory_ValidatesTimeRangeAndStatusFilter));
+        db.Sensors.Add(new SensorEntity
+        {
+            Id = "hum-val",
+            Name = "Humidity Validation",
+            Type = "Humidity",
+            Unit = "%",
+            Location = "Storage",
+            AlertThreshold = 75.0,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        var now = DateTimeOffset.UtcNow;
+
+        // Invalid range: from > to -> 400
+        var badRangeCtx = CreateHttpContext();
+        var badRangeResult = await SensorEndpoints.GetReadingHistoryAsync(
+            "hum-val",
+            from: now,
+            to: now.AddMinutes(-10),
+            status: null,
+            limit: null,
+            db: db,
+            cancellationToken: CancellationToken.None);
+        await badRangeResult.ExecuteAsync(badRangeCtx);
+        Assert.Equal(StatusCodes.Status400BadRequest, badRangeCtx.Response.StatusCode);
+
+        // Invalid status filter -> 400
+        var badStatusCtx = CreateHttpContext();
+        var badStatusResult = await SensorEndpoints.GetReadingHistoryAsync(
+            "hum-val",
+            from: null,
+            to: null,
+            status: "Critical",
+            limit: null,
+            db: db,
+            cancellationToken: CancellationToken.None);
+        await badStatusResult.ExecuteAsync(badStatusCtx);
+        Assert.Equal(StatusCodes.Status400BadRequest, badStatusCtx.Response.StatusCode);
+
+        // Missing sensor -> 404
+        var notFoundCtx = CreateHttpContext();
+        var notFoundResult = await SensorEndpoints.GetReadingHistoryAsync(
+            "unknown-id",
+            from: null,
+            to: null,
+            status: null,
+            limit: null,
+            db: db,
+            cancellationToken: CancellationToken.None);
+        await notFoundResult.ExecuteAsync(notFoundCtx);
+        Assert.Equal(StatusCodes.Status404NotFound, notFoundCtx.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task SensorEndpoints_GetRecentAlerts_OrdersNewestFirstAndExcludesNormal()
+    {
+        await using var db = CreateInMemoryDb(nameof(SensorEndpoints_GetRecentAlerts_OrdersNewestFirstAndExcludesNormal));
+        var now = DateTimeOffset.UtcNow;
+
+        db.Sensors.Add(new SensorEntity
+        {
+            Id = "co2-alerts",
+            Name = "CO2 Monitor",
+            Type = "AirQuality",
+            Unit = "ppm",
+            Location = "Office",
+            AlertThreshold = 1000,
+            CreatedAt = now,
+            UpdatedAt = now
+        });
+
+        db.SensorReadings.AddRange(
+            new SensorReadingEntity
+            {
+                Id = Guid.NewGuid(),
+                SensorId = "co2-alerts",
+                MeasuredAt = now.AddMinutes(-15),
+                Value = 1100,
+                AlertThreshold = 1000,
+                AlertStatus = AlertStatuses.Alert,
+                IsAlert = true,
+                CorrelationId = "a1",
+                ProcessedAt = now.AddMinutes(-15)
+            },
+            new SensorReadingEntity
+            {
+                Id = Guid.NewGuid(),
+                SensorId = "co2-alerts",
+                MeasuredAt = now.AddMinutes(-10),
+                Value = 700,
+                AlertThreshold = 1000,
+                AlertStatus = AlertStatuses.Normal,
+                IsAlert = false,
+                CorrelationId = "n1",
+                ProcessedAt = now.AddMinutes(-10)
+            },
+            new SensorReadingEntity
+            {
+                Id = Guid.NewGuid(),
+                SensorId = "co2-alerts",
+                MeasuredAt = now.AddMinutes(-5),
+                Value = 1400,
+                AlertThreshold = 1000,
+                AlertStatus = AlertStatuses.Alert,
+                IsAlert = true,
+                CorrelationId = "a2",
+                ProcessedAt = now.AddMinutes(-5)
+            });
+        await db.SaveChangesAsync();
+
+        var ctx = CreateHttpContext();
+        var result = await SensorEndpoints.GetRecentAlertsAsync(limit: 10, db: db, cancellationToken: CancellationToken.None);
+        await result.ExecuteAsync(ctx);
+        Assert.Equal(StatusCodes.Status200OK, ctx.Response.StatusCode);
+
+        var alerts = await ReadResponseBodyAsync<List<AlertNotificationDto>>(ctx);
+        Assert.NotNull(alerts);
+        Assert.Equal(2, alerts!.Count);
+        Assert.Equal(1400, alerts[0].Value);
+        Assert.Equal(1100, alerts[1].Value);
+    }
+
+    [Fact]
+    public async Task SensorEndpoints_GetHealth_ReportsHealthyAndDegradedRabbitMq()
+    {
+        await using var db = CreateInMemoryDb(nameof(SensorEndpoints_GetHealth_ReportsHealthyAndDegradedRabbitMq));
+        var fakeRabbit = new FakeRabbitMqConnectionManager { IsConnected = true };
+
+        var healthyCtx = CreateHttpContext();
+        var healthyResult = await SensorEndpoints.GetHealthAsync(db, fakeRabbit, CancellationToken.None);
+        await healthyResult.ExecuteAsync(healthyCtx);
+        Assert.Equal(StatusCodes.Status200OK, healthyCtx.Response.StatusCode);
+
+        using (var doc = await JsonDocument.ParseAsync(new MemoryStream(((MemoryStream)healthyCtx.Response.Body).ToArray())))
+        {
+            Assert.Equal("Healthy", doc.RootElement.GetProperty("status").GetString());
+            Assert.Equal("Connected", doc.RootElement.GetProperty("rabbitMq").GetString());
+        }
+
+        fakeRabbit.IsConnected = false;
+        var degradedCtx = CreateHttpContext();
+        var degradedResult = await SensorEndpoints.GetHealthAsync(db, fakeRabbit, CancellationToken.None);
+        await degradedResult.ExecuteAsync(degradedCtx);
+        Assert.Equal(StatusCodes.Status200OK, degradedCtx.Response.StatusCode);
+
+        using (var doc = await JsonDocument.ParseAsync(new MemoryStream(((MemoryStream)degradedCtx.Response.Body).ToArray())))
+        {
+            Assert.Equal("Degraded", doc.RootElement.GetProperty("status").GetString());
+            Assert.Equal("Reconnecting", doc.RootElement.GetProperty("rabbitMq").GetString());
+        }
+    }
+
     private sealed class FakeRabbitMqConnectionManager : IRabbitMqConnectionManager
     {
         public bool IsConnected { get; set; } = true;
