@@ -24,10 +24,11 @@ var app = builder.Build();
 
 app.UseCors();
 
-app.MapGet("/health", () => Results.Ok(new
+app.MapGet("/health", (IRabbitMqConnectionManager rabbitMq) => Results.Ok(new
 {
     service = "NotificationService",
-    status = "Healthy",
+    status = rabbitMq.IsConnected ? "Healthy" : "Degraded",
+    rabbitMq = rabbitMq.IsConnected ? "Connected" : "Reconnecting",
     hub = "/hubs/alerts",
     utcTime = DateTimeOffset.UtcNow
 }));

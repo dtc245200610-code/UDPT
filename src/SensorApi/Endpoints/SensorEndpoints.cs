@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using BuildingBlocks.Contracts;
+using BuildingBlocks.Messaging;
 using Microsoft.EntityFrameworkCore;
 using SensorApi.Messaging;
 using SensorData;
@@ -29,8 +30,9 @@ public static partial class SensorEndpoints
         return app;
     }
 
-    private static async Task<IResult> GetHealthAsync(
+    public static async Task<IResult> GetHealthAsync(
         IotDbContext db,
+        IRabbitMqConnectionManager rabbitMq,
         CancellationToken cancellationToken)
     {
         var dbHealthy = false;
@@ -43,11 +45,15 @@ public static partial class SensorEndpoints
             dbHealthy = false;
         }
 
+        var rabbitConnected = rabbitMq.IsConnected;
+        var status = dbHealthy && rabbitConnected ? "Healthy" : "Degraded";
+
         var payload = new
         {
             service = "SensorApi",
-            status = dbHealthy ? "Healthy" : "Degraded",
+            status,
             database = dbHealthy ? "Connected" : "Unavailable",
+            rabbitMq = rabbitConnected ? "Connected" : "Reconnecting",
             utcTime = DateTimeOffset.UtcNow
         };
 

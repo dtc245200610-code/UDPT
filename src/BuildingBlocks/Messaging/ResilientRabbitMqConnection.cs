@@ -8,6 +8,7 @@ namespace BuildingBlocks.Messaging;
 
 public interface IRabbitMqConnectionManager : IAsyncDisposable
 {
+    bool IsConnected { get; }
     Task<IConnection> GetConnectionAsync(CancellationToken cancellationToken = default);
     Task PublishJsonAsync<T>(
         string exchange,
@@ -39,6 +40,8 @@ public sealed class RabbitMqConnectionManager : IRabbitMqConnectionManager
     private IChannel? _publishChannel;
     private bool _topologyDeclaredOnPublishChannel;
     private bool _disposed;
+
+    public bool IsConnected => !_disposed && _connection is { IsOpen: true };
 
     public RabbitMqConnectionManager(
         IOptions<RabbitMqOptions> options,

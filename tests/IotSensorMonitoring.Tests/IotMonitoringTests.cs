@@ -490,6 +490,7 @@ public sealed class IotMonitoringTests
 
     private sealed class FakeRabbitMqConnectionManager : IRabbitMqConnectionManager
     {
+        public bool IsConnected { get; set; } = true;
         public List<(string Exchange, string RoutingKey, object Payload, string MessageId, string CorrelationId)> PublishedMessages { get; } = [];
 
         public Task<IConnection> GetConnectionAsync(CancellationToken cancellationToken = default) =>

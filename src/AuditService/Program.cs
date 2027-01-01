@@ -21,10 +21,11 @@ builder.Services.AddHostedService<AuditConsumerWorker>();
 
 var app = builder.Build();
 
-app.MapGet("/health", (AuditTrailStore store) => Results.Ok(new
+app.MapGet("/health", (AuditTrailStore store, IRabbitMqConnectionManager rabbitMq) => Results.Ok(new
 {
     service = "AuditService",
-    status = "Healthy",
+    status = rabbitMq.IsConnected ? "Healthy" : "Degraded",
+    rabbitMq = rabbitMq.IsConnected ? "Connected" : "Reconnecting",
     totalAlertsRecorded = store.TotalRecorded,
     utcTime = DateTimeOffset.UtcNow
 }));
